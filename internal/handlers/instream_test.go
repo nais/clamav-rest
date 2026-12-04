@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,6 +224,15 @@ func TestInStreamV2Handler(t *testing.T) {
 			mockResponse:   []byte("stream: scan failed ERROR\n"),
 			expectError:    "Scan failure",
 		},
+		{
+			name:           "daemon scan limit exceeded",
+			expectedBody:   `"result":"ERROR"`,
+			expectedStatus: http.StatusServiceUnavailable,
+			fileContent:    []byte("test content"),
+			fileName:       "test.zip",
+			mockResponse:   []byte("stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\n"),
+			expectError:    "Scan failure",
+		},
 	}
 
 	for _, tc := range tt {
@@ -264,6 +274,63 @@ func TestInStreamV2Handler(t *testing.T) {
 			}
 
 			mockClamav.AssertExpectations(t)
+		})
+	}
+}
+
+func TestScanLimitResponses(t *testing.T) {
+	for _, signature := range []string{
+		"Heuristics.Limits.Exceeded.MaxFiles",
+		"Heuristics.Limits.Exceeded.MaxRecursion",
+		"Heuristics.Limits.Exceeded.MaxScanSize",
+		"Heuristics.Limits.Exceeded.MaxFileSize",
+		"Heuristics.Limits.Exceeded.OtherLimit",
+		"Heuristics.Encrypted.Zip",
+	} {
+		t.Run(signature, func(t *testing.T) {
+			for _, v2 := range []bool{false, true} {
+				path := "/scan"
+				if v2 {
+					path = "/api/v2/scan"
+				}
+				t.Run(path, func(t *testing.T) {
+					logger := zerolog.Nop()
+					mockClamav := new(MockClamav)
+					mockClamav.On("InStream", mock.Anything, mock.Anything, mock.Anything).
+						Return([]byte("stream: "+signature+" FOUND\n"), nil).Once()
+					handler := NewHandler(&logger, mockClamav)
+					req := httptest.NewRequest(http.MethodPut, path, bytes.NewBufferString("test content"))
+					rr := httptest.NewRecorder()
+
+					if v2 {
+						handler.InStreamV2(1024)(rr, req)
+					} else {
+						handler.InStream(1024)(rr, req)
+					}
+
+					require.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+					if v2 {
+						var responses []StreamRespV2
+						require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &responses))
+						require.Len(t, responses, 1)
+						if strings.HasPrefix(signature, "Heuristics.Limits.Exceeded.") {
+							require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+							require.Equal(t, StreamRespV2{
+								Filename: "request body", Result: "ERROR", Error: clamav.ErrScanFailure,
+							}, responses[0])
+						} else {
+							require.Equal(t, http.StatusOK, rr.Code)
+							require.Equal(t, StreamRespV2{
+								Filename: "request body", Result: clamav.ResVirusFound, Virus: signature,
+							}, responses[0])
+						}
+					} else {
+						require.Equal(t, http.StatusOK, rr.Code)
+						require.JSONEq(t, `[{"Filename":"request body","Result":"FOUND"}]`, rr.Body.String())
+					}
+					mockClamav.AssertExpectations(t)
+				})
+			}
 		})
 	}
 }

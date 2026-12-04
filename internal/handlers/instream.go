@@ -260,6 +260,8 @@ func parseErrorType(msg string) string {
 	msgLower := strings.ToLower(strings.TrimSpace(msg))
 
 	switch {
+	case strings.HasPrefix(msg, "stream: Heuristics.Limits.Exceeded."):
+		return clamav.ErrScanFailure
 	case strings.Contains(msgLower, "unknown command"):
 		return clamav.ErrUnknownCommand
 	case strings.Contains(msgLower, "unsupported"):

@@ -34,6 +34,10 @@ with `"result":"ERROR"` and `"error":"Invalid response"`.
 Each V2 file scan sets a **90-second** deadline, which bounds the daemon response
 read. An earlier request deadline takes precedence. Read timeouts return HTTP
 **503** with `"result":"ERROR"` and `"error":"Scan failure"`.
+V2 also treats `Heuristics.Limits.Exceeded.*` findings as incomplete scans,
+returning **503** with `"result":"ERROR"`, `"error":"Scan failure"`, and an empty
+`virus` field. This requires `AlertExceedsMax yes` in clamd; limits reported by
+the daemon as `OK` cannot be detected by the API.
 Completed scans return HTTP **200 OK**, including when a virus is found.
 V1 behavior and file handling are unchanged; no file retention or retries are added.
 
